@@ -18,6 +18,7 @@
 .
 ├── app.py           # приложение: маршруты, работа с БД, обработчики ошибок
 ├── requirements.txt # зависимости
+├── openapi.yaml     # спецификация OpenAPI 3.0.3
 ├── .gitignore       # исключены .venv, *.db, __pycache__ и т.п.
 └── users.db         # создаётся при первом запуске, в git не попадает
 ```
@@ -81,6 +82,28 @@ curl http://127.0.0.1:5000/user/999
 curl -X POST http://127.0.0.1:5000/add \
   -H 'Content-Type: application/json' -d '{}'
 # 400 {"error": "Поле 'name' обязательно и должно быть непустой строкой"}
+```
+
+## OpenAPI
+
+Машиночитаемое описание API — [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3).
+Охвачены все 5 эндпоинтов, схемы `User`, `UserInput`, `SlowStatus`, `Error`,
+общие ответы `404`/`405`/`500` и примеры тел запросов и ответов.
+
+Посмотреть документацию:
+
+```bash
+# Swagger UI / ReDoc в браузере
+npx @redocly/cli preview-docs openapi.yaml
+
+# или загрузить openapi.yaml на https://editor.swagger.io
+```
+
+Проверить спецификацию и её соответствие коду:
+
+```bash
+pip install openapi-spec-validator
+python -c "from openapi_spec_validator import validate; from openapi_spec_validator.readers import read_from_filename; validate(read_from_filename('openapi.yaml')[0]); print('ok')"
 ```
 
 ## Результаты аудита

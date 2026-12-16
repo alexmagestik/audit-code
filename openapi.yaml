@@ -1,0 +1,333 @@
+openapi: 3.0.3
+
+info:
+  title: audit-code API
+  version: 1.0.0
+  description: |
+    Учебное Flask-приложение для учёта пользователей в SQLite.
+
+    Все ответы, включая ошибки, возвращаются в формате JSON.
+    Аутентификации нет: API рассчитан на локальный запуск.
+
+    Публикация спецификации: `openapi.yaml` в корне репозитория.
+  contact:
+    name: alexmagestik
+    url: https://github.com/alexmagestik/audit-code
+
+servers:
+  - url: http://127.0.0.1:5000
+    description: Локальный запуск по умолчанию (`python app.py`)
+
+tags:
+  - name: Пользователи
+    description: Создание и чтение записей о пользователях
+  - name: Диагностика
+    description: Демонстрационные эндпоинты для проверки поведения сервера
+
+paths:
+
+  /add:
+    post:
+      tags: [Пользователи]
+      operationId: addUser
+      summary: Добавить пользователя
+      description: |
+        Создаёт запись в таблице `users`.
+
+        Имя сохраняется параметризованным запросом, поэтому спецсимволы
+        SQL (например `'); DROP TABLE users;--`) попадают в БД как обычный текст.
+
+        Ответ `201` содержит идентификатор и нормализованное (обрезанное по краям)
+        имя созданной записи.
+      requestBody:
+        required: true
+        description: JSON-объект с единственным обязательным полем `name`.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserInput'
+            examples:
+              valid:
+                summary: Корректный запрос
+                value:
+                  name: Alice
+              invalid:
+                summary: Пустое имя — ответ 400
+                value:
+                  name: "   "
+      responses:
+        '201':
+          description: Пользователь создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              examples:
+                created:
+                  value:
+                    id: 1
+                    name: Alice
+        '400':
+          description: |
+            Тело запроса не является JSON-объектом либо поле `name`
+            отсутствует, не является строкой или состоит из пробелов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                emptyName:
+                  value:
+                    error: Поле 'name' обязательно и должно быть непустой строкой
+                notJson:
+                  value:
+                    error: Тело запроса должно быть JSON-объектом
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /user/{user_id}:
+    get:
+      tags: [Пользователи]
+      operationId: getUser
+      summary: Получить пользователя по id
+      description: |
+        Ищет запись по первичному ключу. Маршрут принимает только целое
+        неотрицательное число: строки вида `1 OR 1=1` в маршрут не попадают
+        и обрабатываются как `404`.
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          description: Идентификатор пользователя (`id` из таблицы `users`).
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            example: 1
+      responses:
+        '200':
+          description: Пользователь найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              examples:
+                found:
+                  value:
+                    id: 1
+                    name: Alice
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /search:
+    get:
+      tags: [Пользователи]
+      operationId: searchUsers
+      summary: Поиск пользователей по имени
+      description: |
+        Возвращает всех пользователей, чьё имя содержит подстроку `q`
+        (регистрозависимо, как `LIKE` в SQLite для ASCII).
+
+        Символы `%` и `_` экранируются и ищутся буквально, поэтому
+        `q=%` не превращается в «найти всё». Пустой `q` или отсутствие
+        параметра возвращает полный список.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Подстрока для поиска. Пробелы по краям обрезаются.
+          schema:
+            type: string
+            default: ''
+            example: Ali
+          allowEmptyValue: true
+      responses:
+        '200':
+          description: Массив найденных пользователей (может быть пустым)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+              examples:
+                matches:
+                  value:
+                    - id: 1
+                      name: Alice
+                noMatches:
+                  value: []
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /slow:
+    get:
+      tags: [Диагностика]
+      operationId: getSlowCounter
+      summary: Счётчик запросов с задержкой 3 секунды
+      description: |
+        Демонстрационный эндпоинт. Увеличивает потокобезопасный счётчик
+        и отвечает через 3 секунды.
+
+        В production такой обработчик занимает рабочий поток сервера
+        и является точкой отказа.
+      responses:
+        '200':
+          description: Значение счётчика после инкремента
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlowStatus'
+              examples:
+                first:
+                  value:
+                    requests: 1
+                tenth:
+                  value:
+                    requests: 10
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wrong:
+    get:
+      tags: [Диагностика]
+      operationId: getWrong
+      summary: Демонстрация обработки деления на ноль
+      description: |
+        Эндпоинт намеренно делит `10` на `0`. Ошибка перехватывается
+        конкретным исключением `ZeroDivisionError` (не «голым» `except`),
+        пишется в лог и возвращается клиенту как `400`.
+
+        При корректном делении вернулся бы `200` с полем `result`.
+      responses:
+        '200':
+          description: Результат вычисления (в текущей реализации недостижим)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result]
+                properties:
+                  result:
+                    type: number
+                    format: float
+                    example: 5.0
+        '400':
+          description: Деление на ноль
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                divisionByZero:
+                  value:
+                    error: Деление на ноль
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+
+  schemas:
+
+    UserInput:
+      type: object
+      description: Тело запроса на создание пользователя.
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: |
+            Имя пользователя. Пробелы по краям обрезаются, поэтому строка
+            из одних пробелов считается пустой и отклоняется.
+            Длина на уровне приложения не ограничена.
+          example: Alice
+      additionalProperties: true
+
+    User:
+      type: object
+      description: Запись из таблицы `users`.
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Первичный ключ (`INTEGER PRIMARY KEY AUTOINCREMENT`).
+          example: 1
+        name:
+          type: string
+          description: Имя пользователя.
+          example: Alice
+
+    SlowStatus:
+      type: object
+      description: Состояние счётчика обращений к `/slow`.
+      required: [requests]
+      properties:
+        requests:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Количество обращений к эндпоинту с момента старта процесса.
+          example: 1
+
+    Error:
+      type: object
+      description: Единый формат ошибки для всех эндпоинтов.
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Человекочитаемое описание проблемы.
+          example: Пользователь не найден
+
+  responses:
+
+    NotFound:
+      description: Ресурс не найден
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            userNotFound:
+              value:
+                error: Пользователь не найден
+            routeNotFound:
+              value:
+                error: Ресурс не найден
+
+    MethodNotAllowed:
+      description: HTTP-метод не поддерживается для этого маршрута
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            wrongMethod:
+              value:
+                error: Метод не поддерживается
+
+    InternalError:
+      description: Непредвиденная ошибка сервера (подробности пишутся в лог)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            internal:
+              value:
+                error: Внутренняя ошибка сервера
