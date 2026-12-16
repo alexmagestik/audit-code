@@ -9,6 +9,7 @@
 
 - Python 3.12
 - Flask 3.1 (см. `requirements.txt`)
+- gunicorn 27 — WSGI-сервер для запуска в контейнере
 - SQLite (модуль `sqlite3` из стандартной библиотеки)
 - SQLite-база `users.db` создаётся автоматически при старте
 
@@ -19,6 +20,8 @@
 ├── app.py           # приложение: маршруты, работа с БД, обработчики ошибок
 ├── requirements.txt # зависимости
 ├── openapi.yaml     # спецификация OpenAPI 3.0.3
+├── Dockerfile       # образ на python:3.12-slim + gunicorn, запуск от непривилегированного пользователя
+├── .dockerignore    # что не попадает в контекст сборки
 ├── .gitignore       # исключены .venv, *.db, __pycache__ и т.п.
 └── users.db         # создаётся при первом запуске, в git не попадает
 ```
@@ -51,6 +54,55 @@ flask --app app run
 | `HOST`          | `127.0.0.1`             | адрес, на котором слушает сервер            |
 | `PORT`          | `5000`                  | порт                                        |
 | `FLASK_DEBUG`   | `0`                     | `1` включает режим отладки (только локально) |
+
+## Docker
+
+Сборка образа:
+
+```bash
+docker build -t audit-code:local .
+```
+
+Запуск контейнера с постоянным хранилищем для БД:
+
+```bash
+docker run -d --name audit-code \
+  -p 8080:5000 \
+  -v audit-code-data:/data \
+  audit-code:local
+```
+
+Проверка:
+
+```bash
+curl http://127.0.0.1:8080/search
+docker ps --filter name=audit-code
+docker logs -f audit-code
+```
+
+Остановка и удаление:
+
+```bash
+docker stop audit-code
+docker rm audit-code
+docker volume rm audit-code-data   # удалит и данные SQLite
+```
+
+Что внутри образа:
+
+- базовый слой `python:3.12-slim`, зависимости ставятся из `requirements.txt`;
+- приложение запускается через `gunicorn` (2 воркера × 4 потока, `gthread`),
+  а не встроенным сервером Flask;
+- процесс работает от непривилегированного пользователя `appuser` (uid 10001);
+- SQLite лежит в `/data/users.db` (`DATABASE_PATH` из `Dockerfile`), каталог
+  объявлен как `VOLUME`, поэтому данные переживают перезапуск контейнера;
+- `HEALTHCHECK` каждые 30 с дергает `GET /search`, статус виден в
+  `docker ps` как `healthy`;
+- в контейнере порт фиксирован (`0.0.0.0:5000`), переменные `HOST`, `PORT`
+  и `FLASK_DEBUG` действуют только при прямом запуске `python app.py`;
+- наружу порт пробрасывается через `-p`, например `-p 8080:5000`.
+  В примерах выше выбран `8080`: на macOS порт `5000` обычно занят
+  службой AirPlay Receiver.
 
 ## API
 
@@ -150,7 +202,8 @@ python -c "from openapi_spec_validator import validate; from openapi_spec_valida
 
 ## Рекомендации для production
 
-1. Запускать через WSGI-сервер (`gunicorn -w 4 'app:app'`), а не `app.run`.
+1. Запускать через WSGI-сервер (`gunicorn`), а не `app.run` — так уже сделано
+   в `Dockerfile`.
 2. Ограничить размер JSON-тела и длину `name`.
 3. Добавить пагинацию в `/search` и `LIMIT` для больших таблиц.
 4. Включить HTTPS и reverse proxy (nginx) перед приложением.
